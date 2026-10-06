@@ -56,10 +56,4 @@ Deploy order after a pipeline change: vectoriser and internScraper first, then i
 
 ## Working with the repos
 
-Each folder is its own git repository: commit and push inside the folder. This parent repo tracks only this README and the combined `.gitignore` (every pattern from the three repos, prefixed with `**/`). To pin the three repos from here, add them as submodules once each has a remote:
-
-```
-git submodule add <ifind-remote> ifind
-git submodule add <internScraper-remote> internScraper
-git submodule add <vectoriser-remote> vectoriser
-```
+Each folder is its own git repository and is registered here as a submodule (see `.gitmodules`): commit and push inside the folder first, then run `git add <folder>` here to move this repo's pointer. Clone everything with `git clone --recurse-submodules https://github.com/seudoe/IPD-All.git`. This repo itself tracks only this README, `.gitmodules` and the combined `.gitignore` (every pattern from the three repos, prefixed with `**/`).

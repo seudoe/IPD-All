@@ -1,0 +1,9 @@
+[submodule "ifind"]
+	path = ifind
+	url = https://github.com/seudoe/ifind.git
+[submodule "internScraper"]
+	path = internScraper
+	url = https://huggingface.co/spaces/seudoe/internScraper
+[submodule "vectoriser"]
+	path = vectoriser
+	url = https://huggingface.co/spaces/seudoe/vectorisationResume
