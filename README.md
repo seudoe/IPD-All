@@ -1,0 +1,65 @@
+# IPD
+
+Parent repo for the iFind platform. It holds three independent repos, each with its own history and deployment:
+
+| Folder | What it is | Stack | Deployed on |
+|---|---|---|---|
+| `ifind/` | Main product: student, employer and moderator apps and their APIs | Next.js 16, MongoDB | Vercel |
+| `internScraper/` | Scrapes 7 sources, validates, dedupes and scam-scores internships (also scores employer posts) | Python, FastAPI | Render |
+| `vectoriser/` | Encodes internships and resumes (TF-IDF + BERT), owns the HNSW graph and all student recommendations | Python, FastAPI | Hugging Face Space |
+
+All three share one MongoDB (`MONGODB_URI`). The resume extractor (`resume-extractor-v3`) is a separate service, not part of this repo yet (its models are ~7 GB).
+
+## How they connect
+
+```mermaid
+flowchart LR
+    subgraph IF["ifind (Vercel)"]
+        STU["Student app"]
+        EMP["Employer app"]
+        MOD["Moderator panel / admin"]
+    end
+    IS["internScraper (Render)<br/>scrape, validate, scam score"]
+    VEC["vectoriser (HF Space)<br/>encode, HNSW graph, recommend"]
+    DB[("MongoDB<br/>internships, internships.this-platform,<br/>users, applications, notifications, graph")]
+    EXT["resume-extractor<br/>(separate, optional)"]
+
+    SRC["7 job sites"] -->|scrape| IS
+    IS -->|"auto-approved: /vectorize-hnsw"| VEC
+    EMP -->|"publish: /process"| IS
+    IS -->|"auto-approved employer post: /vectorize-platform"| VEC
+    MOD -->|"moderator approves: /vectorize-hnsw, /vectorize-platform"| VEC
+    MOD -->|"admin refresh: /recommend-all"| VEC
+    STU -->|"resume / profile change: /encode-resume"| VEC
+    STU -.->|"parse resume (RESUME_EXTRACTOR_URL)"| EXT
+
+    IF <--> DB
+    IS <--> DB
+    VEC <--> DB
+```
+
+- **Scraped internships:** internScraper stores them in `internships.mod-unvectorised`. Clear ones are sent to the vectoriser by internScraper; the rest wait for a moderator in ifind, which sends them on approval.
+- **Employer posts:** ifind saves the post, then asks internScraper to check it (`/process`). A verified company with a clean score is sent to the vectoriser by internScraper; anything else waits for a moderator.
+- **Recommendations:** the vectoriser adds each new internship to the HNSW graph, then runs every student through the graph and saves `recommendedInternships` on the student. A resume or profile change runs just that student. ifind never computes recommendations, it only triggers the vectoriser.
+- Details of every path: `internScraper/pipeline-diagram.md`.
+
+## Service URLs (environment variables, nothing hardcoded)
+
+| Service | Variable | Meaning |
+|---|---|---|
+| ifind | `INTERNSCRAPER_URL`, `VECTORISER_URL`, `RESUME_EXTRACTOR_URL` | where to call the other services |
+| internScraper | `VECTORISER_URL`, `MAIN_URL` | vectoriser to call; ifind origin(s) allowed by CORS |
+| vectoriser | `MAIN_PROJECT_URL`, `INTERNSCRAPER_URL` | origins allowed by CORS |
+| all | `MONGODB_URI` | shared database |
+
+Deploy order after a pipeline change: vectoriser and internScraper first, then ifind.
+
+## Working with the repos
+
+Each folder is its own git repository: commit and push inside the folder. This parent repo tracks only this README and the combined `.gitignore` (every pattern from the three repos, prefixed with `**/`). To pin the three repos from here, add them as submodules once each has a remote:
+
+```
+git submodule add <ifind-remote> ifind
+git submodule add <internScraper-remote> internScraper
+git submodule add <vectoriser-remote> vectoriser
+```
