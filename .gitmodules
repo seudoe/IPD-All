@@ -3,7 +3,13 @@
 	url = https://github.com/seudoe/ifind.git
 [submodule "internScraper"]
 	path = internScraper
-	url = https://huggingface.co/spaces/seudoe/internScraper
+	url = https://github.com/1maharaj/internScraper.git
 [submodule "vectoriser"]
 	path = vectoriser
-	url = https://huggingface.co/spaces/seudoe/vectorisationResume
+	url = https://github.com/seudoe/iFind-vectoriser.git
+# [submodule "resume-extractor-v3"]
+# 	path = resume-extractor-v3
+# 	url = https://huggingface.co/spaces/seudoe/vectorisationResume
+# [submodule "vectoriser"]
+# 	path = vectoriser
+# 	url = https://huggingface.co/spaces/seudoe/vectorisationResume
