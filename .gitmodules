@@ -7,9 +7,12 @@
 [submodule "vectoriser"]
 	path = vectoriser
 	url = https://github.com/seudoe/iFind-vectoriser.git
-# [submodule "resume-extractor-v3"]
-# 	path = resume-extractor-v3
-# 	url = https://huggingface.co/spaces/seudoe/vectorisationResume
-# [submodule "vectoriser"]
-# 	path = vectoriser
-# 	url = https://huggingface.co/spaces/seudoe/vectorisationResume
+[submodule "resume-extractor-v3"]
+	path = resume-extractor-v3
+	url = https://huggingface.co/spaces/seudoe/
+[submodule "resume-data"]
+	path = resume-data
+	url = https://huggingface.co/spaces/seudoe/
+[submodule "proxy-ifind"]
+	path = proxy-ifind
+	url = https://github.com/seudoe/proxy-ifind
