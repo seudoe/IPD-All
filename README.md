@@ -59,4 +59,22 @@ Deploy order after a pipeline change: vectoriser and internScraper first, then i
 
 ## Working with the repos
 
-Each folder is its own git repository and is registered here as a submodule (see `.gitmodules`): commit and push inside the folder first, then run `git add <folder>` here to move this repo's pointer. Clone everything with `git clone --recurse-submodules https://github.com/seudoe/IPD-All.git`. This repo itself tracks only this README, `PRODUCTION.md`, `.gitmodules` and the combined `.gitignore` (every pattern from the repos, prefixed with `**/`).
+Each folder is its own git repository and is registered here as a submodule (see `.gitmodules`): commit and push inside the folder first, then run `git add <folder>` here to move this repo's pointer. Clone everything with `git clone --recurse-submodules https://github.com/seudoe/IPD-All.git`. 
+
+If cloned without `--recurse-submodules`, initialize them anytime:
+```bash
+git submodule update --init --recursive
+```
+
+This repo itself tracks only this README, `PRODUCTION.md`, `.gitmodules` and the combined `.gitignore` (every pattern from the repos, prefixed with `**/`).
+
+### Frontend (`ifind/`) Local Setup
+
+To run the Next.js frontend locally:
+```bash
+cd ifind
+npm install
+npm run dev
+```
+Open [http://localhost:3000](http://localhost:3000) to view the student portal, `/employer` for the employer portal, and `/moderator` for the moderation dashboard.
+
