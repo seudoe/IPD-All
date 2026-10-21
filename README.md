@@ -69,7 +69,7 @@ git submodule update --init --recursive
 This repo itself tracks only this README, `PRODUCTION.md`, `.gitmodules` and the combined `.gitignore` (every pattern from the repos, prefixed with `**/`).
 
 ### Frontend (`ifind/`) Local Setup
-Ok Ok Ok
+
 To run the Next.js frontend locally:
 ```bash
 cd ifind
@@ -77,4 +77,3 @@ npm install
 npm run dev
 ```
 Open [http://localhost:3000](http://localhost:3000) to view the student portal, `/employer` for the employer portal, and `/moderator` for the moderation dashboard.
-
