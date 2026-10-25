@@ -193,11 +193,23 @@ Each folder is its own git repository, registered here as a submodule.
 |---|---|---|---|
 | `ifind/` | The product: student, employer and moderator apps and their APIs | Next.js 16, React 19, MongoDB | **6 Vercel projects** (one per account) |
 | `proxy-ifind/` | Public entry point: load balancer, rate limiter, quota guard, request logger | Cloudflare Worker (TypeScript) | Cloudflare, `ifind.internships.workers.dev` |
-| `internScraper/` | Scrapes 7 job sites, validates, de-duplicates, scam-scores internships; also checks employer posts (`/process`) and re-runs one internship read-only for moderators (`/analyze`) | Python, FastAPI, Docker | Render (`ifind-scraper`) |
+| `internScraper/` | Scrapes 7 job sites, validates, de-duplicates, scam-scores internships; also checks employer posts (`/process`) and re-runs one internship read-only for moderators (`/analyze`) | Python, FastAPI, Docker | Zoho Catalyst AppSail (`internScraper`) |
 | `vectoriser/` | Encodes internships and resumes (TF-IDF + BERT), owns the HNSW graph, computes every student's recommendations | Python, FastAPI, Docker | Hugging Face Space |
 | `resume-extractor-v3/` | Parses a resume PDF into structured data, no LLM at runtime | Python | 8 private Hugging Face Spaces (not deployed yet) |
 | `proxy-resume-extractor/` | Load balancer in front of those 8 Spaces, one extraction per Space at a time | Cloudflare Worker | Not deployed yet |
 | `resume-data/` | Offline tooling and gold data used to build the extractor | Python | Local only |
+
+Per-service details (commands, endpoints, environment) are in each folder's README:
+
+| Service | Public address | Key endpoints | Run locally |
+|---|---|---|---|
+| [ifind](ifind/README.md) | `https://ifind.internships.workers.dev` | `/user/*`, `/employer/*`, `/moderator/*`, `/api/*` | `npm run dev` (port 3000) |
+| [proxy-ifind](proxy-ifind/README.md) | same as above | `GET /__proxy/health` | `npm run dev` |
+| [internScraper](internScraper/README.md) | `https://internscraper.development.catalystappsail.in` | `/health`, `POST /scrape`, `GET /scrape/{id}`, `POST /process`, `POST /analyze`, `POST /telegram/webhook`, `/docs` | `uvicorn app:app --port 9001` |
+| [vectoriser](vectoriser/README.md) | `https://seudoe-vectorisationresume.hf.space` | `/health`, `/encode-resume`, `/vectorize-hnsw`, `/vectorize-platform`, `/recommend-all`, `/search-internships`, `/rebuild-graph`, `/docs` | `uvicorn app:app --port 7860` |
+| [resume-extractor-v3](resume-extractor-v3/README.md) | HF Spaces (not deployed yet) | `GET /health`, `POST /extract`, `/docs` | `uv run uvicorn rx3.api:app --port 7860` |
+| [proxy-resume-extractor](proxy-resume-extractor/README.md) | not deployed | `POST /extract`, `GET /__proxy/health` | `npm run dev` |
+| [resume-data](resume-data/README.md) | none | none | scripts only |
 
 Extra documents: [PRODUCTION.md](PRODUCTION.md) (free-tier strategy and limits), `internScraper/pipeline-diagram.md` (every pipeline path), `ifind/docs/` (security, analytics, employer and student notes).
 
@@ -221,7 +233,7 @@ flowchart TB
         V6["vedrp<br/>ifind-vedrp.vercel.app"]
     end
 
-    IS["internScraper<br/>Render, FastAPI<br/>scrape, validate, scam score"]
+    IS["internScraper<br/>Catalyst AppSail, FastAPI<br/>scrape, validate, scam score"]
     VEC["vectoriser<br/>HF Space, FastAPI<br/>encode, HNSW graph, recommend"]
     RX["resume-extractor-v3<br/>8 private HF Spaces<br/>(not deployed yet)"]
     DB[("MongoDB Atlas<br/>one database, shared by everything")]
@@ -399,16 +411,16 @@ Use this section when a domain, a key or a service moves.
 |---|---|---|
 | Public site (what users type) | `https://ifind.internships.workers.dev` | worker `name` in `proxy-ifind/wrangler.jsonc` + the Cloudflare account subdomain |
 | Vercel origins | `https://ifind-interns`, `ifind-ifind`, `ifind-maharaj`, `ifind-usen`, `ifind-sam-wlh-ds`, `ifind-vedrp` `.vercel.app` | `ORIGINS` in `proxy-ifind/wrangler.jsonc` |
-| internScraper | Render service `ifind-scraper` | `INTERNSCRAPER_URL` in ifind, vectoriser |
-| vectoriser | `https://<hf-user>-<space>.hf.space` | `VECTORISER_URL` in ifind and internScraper |
+| internScraper | `https://internscraper.development.catalystappsail.in` (Catalyst AppSail) | `INTERNSCRAPER_URL` in ifind, vectoriser |
+| vectoriser | `https://seudoe-vectorisationresume.hf.space` | `VECTORISER_URL` in ifind and internScraper |
 | Resume extractor proxy | not deployed | `RESUME_EXTRACTOR_URL` in ifind |
-| MongoDB | Atlas cluster | `MONGODB_URI` in ifind, internScraper, vectoriser (the Atlas network access list must allow Vercel, Render and Hugging Face) |
+| MongoDB | Atlas cluster | `MONGODB_URI` in ifind, internScraper, vectoriser (the Atlas network access list must allow Vercel, Catalyst (`0.0.0.0/0`) and Hugging Face) |
 
 ### 9.2 What each component needs from the others
 
 | Component | Needs | Variable / setting | Must equal |
 |---|---|---|---|
-| **ifind** (Vercel) | internScraper address | `INTERNSCRAPER_URL` | the Render URL, no trailing slash |
+| **ifind** (Vercel) | internScraper address | `INTERNSCRAPER_URL` | the AppSail URL, no trailing slash and no `/health` |
 | | internScraper shared secret | `INTERNSCRAPER_API_KEY` | same value in internScraper (sent as `x-api-key` on `/process` and `/analyze`) |
 | | vectoriser address | `VECTORISER_URL` | the HF Space URL |
 | | resume extractor address | `RESUME_EXTRACTOR_URL`, `RESUME_PROXY_SECRET` | the extractor proxy URL; secret equals `CLIENT_SECRET` in `proxy-resume-extractor` |
@@ -422,12 +434,12 @@ Use this section when a domain, a key or a service moves.
 | **proxy-ifind** (Cloudflare) | the list of origins | `ORIGINS` in `wrangler.jsonc` | the six `*.vercel.app` hosts; each must exist and be deployed |
 | | origin lock (optional) | secret `ORIGIN_SECRET`, `ORIGIN_SECRET_HEADER` | ifind should check it (not implemented yet) |
 | | its own name | `name` in `wrangler.jsonc` | decides the public host |
-| **internScraper** (Render) | vectoriser address | `VECTORISER_URL` | the HF Space URL |
+| **internScraper** (AppSail) | vectoriser address | `VECTORISER_URL` | the HF Space URL |
 | | ifind's public domain(s) | `FIRST_PARTY_DOMAINS` | host of `NEXT_PUBLIC_APP_URL`, without scheme. If it is wrong, every employer post links to an "off-platform domain" and is sent to review |
 | | browser origins allowed | `MAIN_URL` (CORS, comma separated) | the public site and the `*.vercel.app` origins if browsers call it directly (server calls from ifind are unaffected) |
 | | shared secret | `INTERNSCRAPER_API_KEY` | same as ifind |
 | | database, Cohere | `MONGODB_URI`, `COHERE_API_KEY` | |
-| | Telegram intake | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET`, `TELEGRAM_ALLOWED_USER_IDS` | the bot's webhook must be pointed at the Render URL |
+| | Telegram intake | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET`, `TELEGRAM_ALLOWED_USER_IDS` | the bot's webhook must be pointed at `<AppSail URL>/telegram/webhook` |
 | **vectoriser** (HF Space) | CORS origins | `MAIN_PROJECT_URL` (ifind), `INTERNSCRAPER_URL` | public site, internScraper |
 | | database | `MONGODB_URI` | |
 | **proxy-resume-extractor** | the Spaces | `BACKENDS` (variable), `HF_TOKENS` (secret), `CLIENT_SECRET` (secret) | the 8 Space URLs and their tokens; `CLIENT_SECRET` equals `RESUME_PROXY_SECRET` in ifind |
@@ -446,8 +458,8 @@ flowchart LR
     PUB --- B["LinkedIn app redirect URL<br/>linkedin.com/developers"]
     PUB --- C["TRUSTED_PUBLIC_HOSTS<br/>ifind .env.local"]
     PUB --- D["NEXT_PUBLIC_APP_URL<br/>ifind .env.local"]
-    PUB --- E["FIRST_PARTY_DOMAINS<br/>internScraper, Render"]
-    PUB --- F["MAIN_URL<br/>internScraper, Render"]
+    PUB --- E["FIRST_PARTY_DOMAINS<br/>internScraper, AppSail"]
+    PUB --- F["MAIN_URL<br/>internScraper, AppSail"]
     PUB --- G["MAIN_PROJECT_URL<br/>vectoriser, HF"]
     PUB --- H["Google Analytics data stream<br/>optional"]
     PUB --- I["Brevo sender domain<br/>only if email moves"]
@@ -461,7 +473,7 @@ flowchart LR
 2. **LinkedIn:** open <https://www.linkedin.com/developers/apps>, choose the app, **Auth** tab, **OAuth 2.0 settings**, **Authorized redirect URLs**, add `https://<new host>/api/auth/linkedin/callback`. Keep the old one until the move is done. Without this LinkedIn shows "Bummer, something went wrong".
 3. **ifind `.env.local`:** set `TRUSTED_PUBLIC_HOSTS=<new host>` (a comma-separated list can hold the old and new host) and `NEXT_PUBLIC_APP_URL=https://<new host>`. Leave `LINKEDIN_REDIRECT_URI` unset.
 4. **Push and redeploy ifind:** `node scripts/push-repo-secrets.mjs`, then run the workflow.
-5. **internScraper (Render env):** `FIRST_PARTY_DOMAINS=<new host>`, `MAIN_URL` with the new origin.
+5. **internScraper (AppSail env):** `FIRST_PARTY_DOMAINS=<new host>`, `MAIN_URL` with the new origin.
 6. **vectoriser (HF Space variables):** `MAIN_PROJECT_URL` with the new origin.
 7. Optional: the Google Analytics stream URL; the Brevo sender domain if the email address changes.
 8. Check: open `https://<new host>/__proxy/health`, sign in as a student, and press "Continue with LinkedIn".
@@ -471,17 +483,17 @@ Nothing in the ifind source code has the public host written in it; it is read f
 **B. A Vercel origin is added, removed or renamed**
 `proxy-ifind/wrangler.jsonc` (`ORIGINS`), then `npx wrangler deploy`; `.github/workflows/deploy-vercel.yaml` matrix entry; three secrets in `.env.repo`, then `push-repo-secrets.mjs`.
 
-**C. internScraper moves (new Render URL)**
+**C. internScraper moves (new AppSail URL)**
 `INTERNSCRAPER_URL` in ifind `.env.local` (push secrets, redeploy) and in the vectoriser; re-register the Telegram webhook; keep `INTERNSCRAPER_API_KEY` the same.
 
 **D. The vectoriser moves (new HF Space URL)**
-`VECTORISER_URL` in ifind `.env.local` (push secrets, redeploy) and in internScraper (Render env).
+`VECTORISER_URL` in ifind `.env.local` (push secrets, redeploy) and in internScraper (AppSail env).
 
 **E. The resume extractor goes live**
 Deploy the Spaces (`resume-extractor-v3/.github/workflows/deploy-hf.yaml`), set `BACKENDS`, `HF_TOKENS`, `CLIENT_SECRET` on `proxy-resume-extractor` and deploy it, then set `RESUME_EXTRACTOR_URL` and `RESUME_PROXY_SECRET` in ifind `.env.local` and redeploy.
 
 **F. A secret is rotated**
-Change it in `.env.local`, push secrets, redeploy. For `JWT_SECRET`, `MOD_JWT_SECRET` and `EMP_JWT_SECRET`, all sessions end. For `INTERNSCRAPER_API_KEY`, change it in Render at the same time.
+Change it in `.env.local`, push secrets, redeploy. For `JWT_SECRET`, `MOD_JWT_SECRET` and `EMP_JWT_SECRET`, all sessions end. For `INTERNSCRAPER_API_KEY`, change it in the AppSail environment at the same time.
 
 ### 9.5 Symptoms and causes
 
