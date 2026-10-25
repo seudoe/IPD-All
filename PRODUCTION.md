@@ -36,7 +36,7 @@ An LB adds nothing to a serverless app, but a gateway saves quota and shapes bur
 
 ### Four Vercel accounts + CI/CD — PROPOSED
 
-`ifind/.github/workflows/deploy-vercel.yaml` deploys the `main` branch to 5 Vercel projects (accounts seudoe, ifind, maharaj, usen and sam-wlh-ds), each with its own origin URL; a 6th (vedrp) is an origin but not yet in the workflow. Before each deploy it pushes the env vars from the `ENV_LOCAL` secret plus `PROJECT_IDENTITY` (`scripts/sync-vercel-env.sh`). `ifind-proxy` spreads requests across the origins (`ORIGINS` in `proxy-ifind/wrangler.jsonc`), so invocation and CPU quotas multiply by the number of origins. `ifind/scripts/push-repo-secrets.mjs` uploads the GitHub secrets from `.env.repo` and `.env.local`.
+`ifind/.github/workflows/deploy-vercel.yaml` deploys the `main` branch to 5 Vercel projects (accounts seudoe, ifind, maharaj, usen and sam-wlh-ds), each with its own origin URL; a 6th (vedrp) is an origin but not yet in the workflow. Before each deploy it pushes the env vars from the `ENV_LOCAL` secret plus `PROJECT_IDENTITY` (`scripts/sync-vercel-env.sh`). the proxy spreads requests across the origins (`ORIGINS` in `proxy-ifind/wrangler.jsonc`), so invocation and CPU quotas multiply by the number of origins. `ifind/scripts/push-repo-secrets.mjs` uploads the GitHub secrets from `.env.repo` and `.env.local`.
 
 Pipeline: pinned Vercel CLI (`VERCEL_CLI_VERSION`), a `concurrency` group so rollouts do not overlap, and **seudoe deploys first as a canary**; ifind, maharaj, usen and sam-wlh-ds start only if it succeeds (`fail-fast: false` among those four, so one failing account does not block the others).
 
@@ -52,7 +52,7 @@ Risks:
 
 ### ifind-proxy (Cloudflare Worker) — DEPLOYED
 
-`proxy-ifind/` (own repo, submodule here), live at `https://ifind-proxy.seudoe.workers.dev`. Least-in-flight balancing across 6 origins, GET failover, per-isolate circuit breaker, per-IP rate limit (stricter on login/register/upload/chat), daily quota guard (Durable Object; soft 25k sheds low-priority paths, hard 32k sheds all but critical), edge cache (only `/_next/static/` until GET routes are audited), `x-origin-secret` header. Every request logs one JSON line (client geo/ASN, request, headers with cookies redacted, each attempt's origin and timing, response). Rate limit, breaker and in-flight counts are per isolate, so approximate. ifind's `proxy.ts` does not check the secret header yet. Failover and the breaker are untested.
+`proxy-ifind/` (own repo, submodule here), live at `https://ifind.internships.workers.dev` (worker `ifind`). Least-in-flight balancing across 6 origins, GET failover, per-isolate circuit breaker, per-IP rate limit (stricter on login/register/upload/chat), daily quota guard (Durable Object; soft 25k sheds low-priority paths, hard 32k sheds all but critical), edge cache (only `/_next/static/` until GET routes are audited), `x-origin-secret` header. Every request logs one JSON line (client geo/ASN, request, headers with cookies redacted, each attempt's origin and timing, response). Rate limit, breaker and in-flight counts are per isolate, so approximate. ifind's `proxy.ts` does not check the secret header yet. Failover and the breaker are untested.
 
 ### Open items
 
@@ -61,7 +61,13 @@ Risks:
 - Per-route rate limits and the daily budget number.
 - MongoDB limits and connection pooling (`lib/db.ts` sets no `maxPoolSize`).
 
-## 2. resume-extractor proxy — TODO
+## 2. resume-extractor proxy (`proxy-resume-extractor`) — BUILT, not deployed
+
+Cloudflare Worker in front of 8 private HF Spaces (one per HF account, so no per-account quota pressure). Each Space runs one extraction at a time (`api.py`: 1 worker, further requests queue, 25 s timeout includes queue wait), so a Durable Object (`Dispatcher`) hands out one lease per Space and queues the rest (15 s, max 40). Network error / 502 / 503 / 504 retries on another Space (up to 3). A 10-minute cron probes `/health` (status must be `ok`) and keeps the free Spaces from sleeping. Not on Vercel: it would burn invocations for the whole extraction time. Spaces are private; the Worker sends the owner's HF token. Callers send `x-proxy-secret` (`RESUME_PROXY_SECRET` in ifind, `CLIENT_SECRET` in the Worker); `RESUME_EXTRACTOR_URL` points at the Worker.
+
+Deploy: `resume-extractor-v3/.github/workflows/deploy-hf.yaml` pushes a trimmed tree to the Spaces (creates them private if missing), Space 1 as canary, then 2-8 (4 at a time), waiting for `/health`. Secrets `HF_USER_n`, `HF_TOKEN_n`. The Worker deploys from its own repo (`BACKENDS` variable, `HF_TOKENS`, `CLIENT_SECRET`, Cloudflare token/account).
+
+Untested: failover, queue under load, and the HF flow end to end. Free-tier HF limits (Space count per account, restart quota) are unverified.
 
 ## 3. Backend (vectoriser / internScraper) proxy — TODO
 

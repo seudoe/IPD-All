@@ -1,62 +1,334 @@
-# IPD
+# IPD: the iFind platform
 
-Parent repo for the iFind platform. It holds four independent repos, each with its own history and deployment:
+iFind helps students find internships and helps employers post them. This repo is the **entry point**: it explains every piece, how the pieces are wired together, and what to change when a URL moves. Read [section 9](#9-wiring-reference-who-needs-what-from-whom) before changing any domain, key or deployment.
 
-| Folder | What it is | Stack | Deployed on |
+- [1. What is in this repo](#1-what-is-in-this-repo)
+- [2. The big picture](#2-the-big-picture)
+- [3. What happens on a request](#3-what-happens-on-a-request)
+- [4. The data pipeline](#4-the-data-pipeline-scraping-moderation-recommendations)
+- [5. The proxy (Cloudflare Worker)](#5-the-proxy-ifind-proxy)
+- [6. Deployment pipeline: one push, six Vercel instances](#6-deployment-pipeline-one-push-six-vercel-instances)
+- [7. Notifications and email](#7-notifications-and-email)
+- [8. Working with the repos](#8-working-with-the-repos)
+- [9. Wiring reference: who needs what from whom](#9-wiring-reference-who-needs-what-from-whom)
+
+---
+
+## 1. What is in this repo
+
+Each folder is its own git repository, registered here as a submodule.
+
+| Folder | What it is | Stack | Runs on |
 |---|---|---|---|
-| `ifind/` | Main product: student, employer and moderator apps and their APIs | Next.js 16, MongoDB | Vercel |
-| `internScraper/` | Scrapes 7 sources, validates, dedupes and scam-scores internships (also scores employer posts) | Python, FastAPI | Render |
-| `vectoriser/` | Encodes internships and resumes (TF-IDF + BERT), owns the HNSW graph and all student recommendations | Python, FastAPI | Hugging Face Space |
-| `proxy-ifind/` | Gateway in front of ifind: load balancing across the Vercel accounts, rate limiting, quota guard, request logging | Cloudflare Worker (TypeScript) | Cloudflare (`ifind-proxy.seudoe.workers.dev`) |
+| `ifind/` | The product: student, employer and moderator apps and their APIs | Next.js 16, React 19, MongoDB | **6 Vercel projects** (one per account) |
+| `proxy-ifind/` | Public entry point: load balancer, rate limiter, quota guard, request logger | Cloudflare Worker (TypeScript) | Cloudflare, `ifind.internships.workers.dev` |
+| `internScraper/` | Scrapes 7 job sites, validates, de-duplicates, scam-scores internships; also checks employer posts (`/process`) and re-runs one internship read-only for moderators (`/analyze`) | Python, FastAPI, Docker | Render (`ifind-scraper`) |
+| `vectoriser/` | Encodes internships and resumes (TF-IDF + BERT), owns the HNSW graph, computes every student's recommendations | Python, FastAPI, Docker | Hugging Face Space |
+| `resume-extractor-v3/` | Parses a resume PDF into structured data, no LLM at runtime | Python | 8 private Hugging Face Spaces (not deployed yet) |
+| `proxy-resume-extractor/` | Load balancer in front of those 8 Spaces, one extraction per Space at a time | Cloudflare Worker | Not deployed yet |
+| `resume-data/` | Offline tooling and gold data used to build the extractor | Python | Local only |
 
-All three share one MongoDB (`MONGODB_URI`). The resume extractor (`resume-extractor-v3`) is a separate service, not part of this repo yet (its models are ~7 GB).
+Extra documents: [PRODUCTION.md](PRODUCTION.md) (free-tier strategy and limits), `internScraper/pipeline-diagram.md` (every pipeline path), `ifind/docs/` (security, analytics, employer and student notes).
 
-## How they connect
+## 2. The big picture
+
+```mermaid
+flowchart TB
+    USER["Browser<br/>students, employers, moderators"]
+
+    subgraph CF["Cloudflare (account subdomain: internships)"]
+        PX["ifind-proxy Worker<br/>ifind.internships.workers.dev<br/>load balance, rate limit, quota guard, logs"]
+        RXP["proxy-resume-extractor Worker<br/>(not deployed yet)"]
+    end
+
+    subgraph VC["Vercel: the same ifind build, 6 projects"]
+        V1["seudoe (canary)<br/>ifind-interns.vercel.app"]
+        V2["ifind<br/>ifind-ifind.vercel.app"]
+        V3["maharaj<br/>ifind-maharaj.vercel.app"]
+        V4["usen<br/>ifind-usen.vercel.app"]
+        V5["sam-wlh-ds<br/>ifind-sam-wlh-ds.vercel.app"]
+        V6["vedrp<br/>ifind-vedrp.vercel.app"]
+    end
+
+    IS["internScraper<br/>Render, FastAPI<br/>scrape, validate, scam score"]
+    VEC["vectoriser<br/>HF Space, FastAPI<br/>encode, HNSW graph, recommend"]
+    RX["resume-extractor-v3<br/>8 private HF Spaces<br/>(not deployed yet)"]
+    DB[("MongoDB Atlas<br/>one database, shared by everything")]
+
+    subgraph EXT["Third-party services used by ifind"]
+        LI["LinkedIn OAuth"]
+        BR["Brevo<br/>transactional email"]
+        UP["Upstash Redis<br/>rate limits, analytics cache"]
+        IK["ImageKit<br/>images"]
+        AI["Gemini / OpenAI / Groq"]
+        GA["Google Analytics 4"]
+    end
+
+    SITES["7 job sites"] -->|scrape| IS
+
+    USER -->|HTTPS| PX
+    PX -->|"least in flight,<br/>GET failover"| V1 & V2 & V3 & V4 & V5 & V6
+    V1 & V2 & V3 & V4 & V5 & V6 <--> DB
+    V1 & V2 & V3 & V4 & V5 & V6 -->|"INTERNSCRAPER_URL<br/>/process, /analyze<br/>header x-api-key"| IS
+    V1 & V2 & V3 & V4 & V5 & V6 -->|"VECTORISER_URL<br/>vectorize, encode-resume, recommend-all"| VEC
+    V1 & V2 & V3 & V4 & V5 & V6 -.->|"RESUME_EXTRACTOR_URL<br/>header x-proxy-secret"| RXP
+    RXP -.-> RX
+    IS -->|"VECTORISER_URL<br/>auto-approved internships"| VEC
+    IS <--> DB
+    VEC <--> DB
+    V1 & V2 & V3 & V4 & V5 & V6 --> EXT
+    USER -.->|"OAuth redirect"| LI
+    LI -.->|"callback to the public host"| PX
+```
+
+Solid lines are live today, dashed lines are built but not deployed. Everything that is "the same ifind build" gets the **same** environment variables, which is why the secrets and the JWT keys must be identical on all six projects.
+
+## 3. What happens on a request
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant B as Browser
+    participant W as ifind-proxy Worker
+    participant V as Vercel origin (one of 6)
+    participant D as MongoDB
+
+    B->>W: POST /api/auth/login (Origin: the worker host)
+    W->>W: rate limit per IP, daily quota, CSRF check (Origin host must equal worker host)
+    W->>W: pick origin (least in flight, sticky via cookie ifind_o)
+    W->>V: forward with Origin and Referer rewritten to the origin host<br/>x-forwarded-host, x-public-host, x-origin-secret
+    V->>V: proxy.ts: size cap, auth guard, CSRF check
+    V->>D: read and write
+    V-->>W: response (cookies have no Domain, so they stay on the worker host)
+    W-->>B: response (Location headers rewritten to the worker host)
+```
+
+Two facts explain almost every proxy bug seen so far:
+
+1. **Vercel overwrites `x-forwarded-host`** with its own `*.vercel.app` host, so the app cannot tell which public host the user used. The worker therefore sends `x-public-host`, and `ifind/lib/publicOrigin.ts` trusts it only for hosts listed in `TRUSTED_PUBLIC_HOSTS`. Anything that builds an absolute URL for the browser (LinkedIn `redirect_uri`) must use `publicOrigin(request)`, never `request.nextUrl.origin`.
+2. **Cross-site protection moved to the edge.** ifind's `proxy.ts` rejects a write whose `Origin` host differs from its own host. Behind the worker that would block every login, so the worker checks `Origin` against its own host first and then rewrites `Origin` to the origin's host.
+
+## 4. The data pipeline: scraping, moderation, recommendations
 
 ```mermaid
 flowchart LR
-    subgraph IF["ifind (Vercel)"]
-        STU["Student app"]
-        EMP["Employer app"]
-        MOD["Moderator panel / admin"]
-    end
-    IS["internScraper (Render)<br/>scrape, validate, scam score"]
-    VEC["vectoriser (HF Space)<br/>encode, HNSW graph, recommend"]
-    DB[("MongoDB<br/>internships, internships.this-platform,<br/>users, applications, notifications, graph")]
-    EXT["resume-extractor<br/>(separate, optional)"]
-
-    SRC["7 job sites"] -->|scrape| IS
-    IS -->|"auto-approved: /vectorize-hnsw"| VEC
-    EMP -->|"publish: /process"| IS
-    IS -->|"auto-approved employer post: /vectorize-platform"| VEC
-    MOD -->|"moderator approves: /vectorize-hnsw, /vectorize-platform"| VEC
-    MOD -->|"admin refresh: /recommend-all"| VEC
-    STU -->|"resume / profile change: /encode-resume"| VEC
-    STU -.->|"parse resume (RESUME_EXTRACTOR_URL)"| EXT
-
-    IF <--> DB
-    IS <--> DB
-    VEC <--> DB
+    SRC["7 job sites"] -->|scrape| IS["internScraper"]
+    IS -->|"stores"| STG[("internships.mod-unvectorised<br/>staging")]
+    IS -->|"clear cases:<br/>/vectorize-hnsw"| VEC["vectoriser"]
+    STG -->|"grey band waits"| MOD["Moderator panel in ifind"]
+    MOD -->|"approve: /vectorize-hnsw"| VEC
+    EMP["Employer publishes"] -->|"/process"| IS
+    IS -->|"verified company, clean score:<br/>/vectorize-platform"| VEC
+    IS -->|"otherwise"| MOD
+    MOD -->|"/analyze (read-only re-run)"| IS
+    STU["Student resume or profile change"] -->|"/encode-resume"| VEC
+    VEC -->|"HNSW graph + recommendedInternships"| DB[("MongoDB")]
+    LIVE[("internships<br/>live scraped")] --- VEC
+    PLAT[("internships.this-platform<br/>employer posts")] --- VEC
 ```
 
-- **Scraped internships:** internScraper stores them in `internships.mod-unvectorised`. Clear ones are sent to the vectoriser by internScraper; the rest wait for a moderator in ifind, which sends them on approval.
-- **Employer posts:** ifind saves the post, then asks internScraper to check it (`/process`). A verified company with a clean score is sent to the vectoriser by internScraper; anything else waits for a moderator.
-- **Recommendations:** the vectoriser adds each new internship to the HNSW graph, then runs every student through the graph and saves `recommendedInternships` on the student. A resume or profile change runs just that student. ifind never computes recommendations, it only triggers the vectoriser.
-- Details of every path: `internScraper/pipeline-diagram.md`.
+- **Three internship collections:** `internships` (live, scraped), `internships.mod-unvectorised` (scraped, waiting), `internships.this-platform` (employer posts).
+- **ifind never computes recommendations.** It only asks the vectoriser to.
+- **`/process` writes and vectorises; `/analyze` only reads.** The moderator Analyze tab and "Re-run pipeline" use `/analyze`.
+- Without `INTERNSCRAPER_URL`, or when it fails, an employer post goes to a moderator instead of being auto-approved.
 
-## Service URLs (environment variables, nothing hardcoded)
+## 5. The proxy (`ifind-proxy`)
 
-| Service | Variable | Meaning |
-|---|---|---|
-| ifind | `INTERNSCRAPER_URL`, `VECTORISER_URL`, `RESUME_EXTRACTOR_URL` | where to call the other services |
-| internScraper | `VECTORISER_URL`, `MAIN_URL` | vectoriser to call; ifind origin(s) allowed by CORS |
-| vectoriser | `MAIN_PROJECT_URL`, `INTERNSCRAPER_URL` | origins allowed by CORS |
-| all | `MONGODB_URI` | shared database |
+Source `proxy-ifind/src/index.ts`, config `proxy-ifind/wrangler.jsonc`. The worker name **is** the first part of its address: `name` + `.` + account subdomain + `.workers.dev`.
 
-Production strategy (free-tier limits, Vercel accounts, proxies, architecture diagram): [PRODUCTION.md](PRODUCTION.md). ifind deploys to several Vercel accounts through `ifind/.github/workflows/deploy-vercel.yaml`; users reach it through `proxy-ifind`.
+| Feature | Behaviour |
+|---|---|
+| Load balancing | Least in flight, random on ties, sticky to the origin that served the HTML (cookie `ifind_o`) because each Vercel project builds separate chunk hashes |
+| Failover | GET only; a per-isolate circuit breaker opens after 3 failures for 30 s. A POST that hits a 500 is returned as is |
+| Rate limit | Per IP; 120 per minute in general, 10 per minute on `login\|register\|upload\|chat\|career-assistant` (per isolate, so approximate) |
+| Quota guard | Durable Object `Quota` counts forwards per day: above 25 000 low-priority paths are shed, above 32 000 everything except `login\|register\|apply` |
+| Cache | Only `^/_next/static/` until the GET routes are audited |
+| CSRF at the edge | `Origin` must equal the worker host; then `Origin` and `Referer` are rewritten for the origin |
+| Headers sent to the origin | `x-request-id`, `x-forwarded-for/host/proto`, `x-public-host`, `x-origin-secret` (when `ORIGIN_SECRET` is set; **ifind does not check it yet**, so the `*.vercel.app` URLs can still be used directly) |
+| Logs | One JSON line per request (geo, ASN, redacted headers, each attempt), visible in Cloudflare, Observability |
+| Health | `GET /__proxy/health` lists origins, in-flight counts and breaker state |
+
+Deploy: `cd proxy-ifind && npx wrangler deploy`. Log in to the right Cloudflare account first (`npx wrangler logout`, `npx wrangler login`), and make sure the account's workers.dev subdomain (Workers & Pages) is the one you expect. Secrets (`npx wrangler secret put ORIGIN_SECRET`) do not move between accounts.
+
+## 6. Deployment pipeline: one push, six Vercel instances
+
+```mermaid
+flowchart TB
+    subgraph LOCAL["Your machine, ifind/"]
+        ENVL[".env.local<br/>every app variable"]
+        ENVR[".env.repo<br/>VERCEL_TOKEN_*, VERCEL_ORG_ID_*,<br/>VERCEL_PROJECT_ID_*, GH_TOKEN"]
+        PUSH["node scripts/push-repo-secrets.mjs"]
+    end
+
+    subgraph GH["GitHub: seudoe/ifind, Actions secrets"]
+        SEC["18 VERCEL_* secrets<br/>+ ENV_LOCAL (whole .env.local, minus GH_TOKEN)"]
+        WF["deploy-vercel.yaml<br/>on push to main, or workflow_dispatch"]
+    end
+
+    ENVL --> PUSH
+    ENVR --> PUSH
+    PUSH -->|"encrypts with the repo public key,<br/>PUT /actions/secrets/NAME"| SEC
+    SEC --> WF
+    WF --> CAN["Job 1: deploy-canary<br/>account seudoe"]
+    CAN -->|"only if it succeeds"| REST["Job 2: deploy-rest, matrix of 5<br/>ifind, maharaj, usen, sam-wlh-ds, vedrp<br/>fail-fast off"]
+
+    subgraph STEP["Each job, 3 steps"]
+        S1["1. install pinned Vercel CLI"]
+        S2["2. scripts/sync-vercel-env.sh<br/>every ENV_LOCAL line becomes a production env var<br/>(vercel env add --force), plus PROJECT_IDENTITY"]
+        S3["3. vercel deploy --prod"]
+    end
+    CAN --> STEP
+    REST --> STEP
+    STEP --> VCL["6 live Vercel projects"]
+    VCL --> PXY["ifind-proxy ORIGINS in wrangler.jsonc"]
+```
+
+**Normal flows**
+
+| You want to | Do this |
+|---|---|
+| Ship code | `git push origin main` in `ifind/`; Actions deploys all six, canary first |
+| Change an env value (any key in `.env.local`) | Edit `.env.local`, run `node scripts/push-repo-secrets.mjs`, then re-run the workflow without a code change: Actions, Deploy iFind to Vercel accounts, Run workflow (or `POST /repos/seudoe/ifind/actions/workflows/deploy-vercel.yaml/dispatches` with `{"ref":"main"}`) |
+| Add a Vercel account | Create the project, `vercel link` for the ids, add three lines to `.env.repo` (`VERCEL_TOKEN_X`, `VERCEL_ORG_ID_X`, `VERCEL_PROJECT_ID_X`), add a matrix entry in `deploy-vercel.yaml`, add its `https://...vercel.app` to `ORIGINS` in `proxy-ifind/wrangler.jsonc`, push secrets, push code, redeploy the worker |
+| Preview what would be pushed | `node scripts/push-repo-secrets.mjs --dry` |
+
+**Facts to remember**
+
+- `push-repo-secrets.mjs` needs `GH_TOKEN` (a PAT with "Secrets: write" on `seudoe/ifind`) in `.env.repo` or `.env`, and `npm i --no-save libsodium-wrappers`. It only pushes lines named `VERCEL*` from `.env.repo`; the `*_URL` lines in that file are notes and are not used. It never uploads `GH_TOKEN`.
+- Secrets are 6 accounts x 3 (token, org id, project id) = **18**, plus `ENV_LOCAL` = **19**.
+- `ENV_LOCAL` is one shared file: every Vercel project and your local machine use the same values. A value that must differ between local and production (see `NEXT_PUBLIC_APP_URL` below) needs a decision.
+- `NEXT_PUBLIC_*` values are baked in at build time, so changing one needs a redeploy.
+- **Production refuses public placeholder secrets.** `lib/secrets.ts` throws in production if `JWT_SECRET` or `MOD_JWT_SECRET` is a value that appears in git history, and the symptom is `Unable to sign in` (HTTP 500) on every origin. Generate new ones with `node -e "console.log(require('crypto').randomBytes(48).toString('hex'))"`. Changing them signs everyone out once.
+- Vercel Hobby limits and the multi-account approach are explained in [PRODUCTION.md](PRODUCTION.md), including the terms-of-service risk.
+
+## 7. Notifications and email
+
+- Inboxes: `notifications.student`, `notifications.employer`, `notifications.moderator` (one document per person) and `notifications.company` (one document per company event, shown to every member from the day they joined).
+- Priority: **critical** = inbox plus an email through Brevo; **normal** = inbox only. The table is `ifind/lib/email/priority.ts`.
+- Email needs `BREVO_API_KEY` and `BREVO_SENDER_EMAIL` (a sender or domain verified in Brevo). Without them nothing is sent. `BREVO_SANDBOX=true` accepts but does not deliver; `EMAIL_DISABLED=true` stops all sending.
+- Links inside emails are built from `NEXT_PUBLIC_APP_URL`.
+
+## 8. Working with the repos
+
+Each folder is its own git repository: commit and push inside the folder first, then `git add <folder>` here to move this repo's pointer. Clone everything with `git clone --recurse-submodules https://github.com/seudoe/IPD-All.git`. This repo tracks only this README, `PRODUCTION.md`, `.gitmodules` and a combined `.gitignore`.
+
+Known loose ends in `.gitmodules`: `proxy-resume-extractor` points at the `proxy-ifind` URL, and `resume-extractor-v3` and `resume-data` have incomplete Hugging Face URLs.
 
 Deploy order after a pipeline change: vectoriser and internScraper first, then ifind.
 
-## Working with the repos
+---
 
-Each folder is its own git repository and is registered here as a submodule (see `.gitmodules`): commit and push inside the folder first, then run `git add <folder>` here to move this repo's pointer. Clone everything with `git clone --recurse-submodules https://github.com/seudoe/IPD-All.git`. This repo itself tracks only this README, `PRODUCTION.md`, `.gitmodules` and the combined `.gitignore` (every pattern from the repos, prefixed with `**/`).
+## 9. Wiring reference: who needs what from whom
+
+Use this section when a domain, a key or a service moves.
+
+### 9.1 Public addresses (today)
+
+| Thing | Address | Where it is defined |
+|---|---|---|
+| Public site (what users type) | `https://ifind.internships.workers.dev` | worker `name` in `proxy-ifind/wrangler.jsonc` + the Cloudflare account subdomain |
+| Vercel origins | `https://ifind-interns`, `ifind-ifind`, `ifind-maharaj`, `ifind-usen`, `ifind-sam-wlh-ds`, `ifind-vedrp` `.vercel.app` | `ORIGINS` in `proxy-ifind/wrangler.jsonc` |
+| internScraper | Render service `ifind-scraper` | `INTERNSCRAPER_URL` in ifind, vectoriser |
+| vectoriser | `https://<hf-user>-<space>.hf.space` | `VECTORISER_URL` in ifind and internScraper |
+| Resume extractor proxy | not deployed | `RESUME_EXTRACTOR_URL` in ifind |
+| MongoDB | Atlas cluster | `MONGODB_URI` in ifind, internScraper, vectoriser (the Atlas network access list must allow Vercel, Render and Hugging Face) |
+
+### 9.2 What each component needs from the others
+
+| Component | Needs | Variable / setting | Must equal |
+|---|---|---|---|
+| **ifind** (Vercel) | internScraper address | `INTERNSCRAPER_URL` | the Render URL, no trailing slash |
+| | internScraper shared secret | `INTERNSCRAPER_API_KEY` | same value in internScraper (sent as `x-api-key` on `/process` and `/analyze`) |
+| | vectoriser address | `VECTORISER_URL` | the HF Space URL |
+| | resume extractor address | `RESUME_EXTRACTOR_URL`, `RESUME_PROXY_SECRET` | the extractor proxy URL; secret equals `CLIENT_SECRET` in `proxy-resume-extractor` |
+| | its own public address | `NEXT_PUBLIC_APP_URL` | the public site (email links, shareable internship links) |
+| | hosts the proxy may speak for | `TRUSTED_PUBLIC_HOSTS` | the worker host, e.g. `ifind.internships.workers.dev` (no scheme) |
+| | LinkedIn app | `LINKEDIN_CLIENT_ID`, `LINKEDIN_CLIENT_SECRET`; `LINKEDIN_REDIRECT_URI` optional | leave `LINKEDIN_REDIRECT_URI` unset; if set it overrides the host and breaks every other host |
+| | session keys | `JWT_SECRET`, `MOD_JWT_SECRET`, `EMP_JWT_SECRET` | identical on all 6 projects, random, not the placeholders from git history |
+| | database | `MONGODB_URI` | same cluster as the other services |
+| | email | `BREVO_API_KEY`, `BREVO_SENDER_EMAIL`, `BREVO_SENDER_NAME` | a verified sender in Brevo |
+| | other providers | `UPSTASH_REDIS_REST_URL/TOKEN` (rate limits, analytics), `GA_*`, `NEXT_PUBLIC_GA_ID`, `IMAGEKIT_*`, `GEMINI_API_KEY`, `OPENAI_API_KEY`, `GROQ_API_KEY` | the provider dashboards |
+| **proxy-ifind** (Cloudflare) | the list of origins | `ORIGINS` in `wrangler.jsonc` | the six `*.vercel.app` hosts; each must exist and be deployed |
+| | origin lock (optional) | secret `ORIGIN_SECRET`, `ORIGIN_SECRET_HEADER` | ifind should check it (not implemented yet) |
+| | its own name | `name` in `wrangler.jsonc` | decides the public host |
+| **internScraper** (Render) | vectoriser address | `VECTORISER_URL` | the HF Space URL |
+| | ifind's public domain(s) | `FIRST_PARTY_DOMAINS` | host of `NEXT_PUBLIC_APP_URL`, without scheme. If it is wrong, every employer post links to an "off-platform domain" and is sent to review |
+| | browser origins allowed | `MAIN_URL` (CORS, comma separated) | the public site and the `*.vercel.app` origins if browsers call it directly (server calls from ifind are unaffected) |
+| | shared secret | `INTERNSCRAPER_API_KEY` | same as ifind |
+| | database, Cohere | `MONGODB_URI`, `COHERE_API_KEY` | |
+| | Telegram intake | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET`, `TELEGRAM_ALLOWED_USER_IDS` | the bot's webhook must be pointed at the Render URL |
+| **vectoriser** (HF Space) | CORS origins | `MAIN_PROJECT_URL` (ifind), `INTERNSCRAPER_URL` | public site, internScraper |
+| | database | `MONGODB_URI` | |
+| **proxy-resume-extractor** | the Spaces | `BACKENDS` (variable), `HF_TOKENS` (secret), `CLIENT_SECRET` (secret) | the 8 Space URLs and their tokens; `CLIENT_SECRET` equals `RESUME_PROXY_SECRET` in ifind |
+| **resume-extractor-v3** (HF) | deploy credentials | GitHub secrets `HF_USER_1..8`, `HF_TOKEN_1..8`, variable `HF_SPACE` | one account per Space |
+| **GitHub Actions** (`seudoe/ifind`) | Vercel credentials | 18 `VERCEL_*` secrets | one token, org id and project id per account |
+| | app env | `ENV_LOCAL` secret | the contents of `ifind/.env.local` |
+| **LinkedIn developer app** | redirect URLs | Auth tab, Authorized redirect URLs | one `https://<public host>/api/auth/linkedin/callback` per host users sign in from, plus `http://localhost:3000/api/auth/linkedin/callback` for dev |
+| **Brevo** | sender | Senders, Domains and Dedicated IPs | the address in `BREVO_SENDER_EMAIL` |
+
+### 9.3 The URL map: where each address is used
+
+```mermaid
+flowchart LR
+    PUB["Public host<br/>ifind.internships.workers.dev"]
+    PUB --- A["Worker name + account subdomain<br/>proxy-ifind/wrangler.jsonc"]
+    PUB --- B["LinkedIn app redirect URL<br/>linkedin.com/developers"]
+    PUB --- C["TRUSTED_PUBLIC_HOSTS<br/>ifind .env.local"]
+    PUB --- D["NEXT_PUBLIC_APP_URL<br/>ifind .env.local"]
+    PUB --- E["FIRST_PARTY_DOMAINS<br/>internScraper, Render"]
+    PUB --- F["MAIN_URL<br/>internScraper, Render"]
+    PUB --- G["MAIN_PROJECT_URL<br/>vectoriser, HF"]
+    PUB --- H["Google Analytics data stream<br/>optional"]
+    PUB --- I["Brevo sender domain<br/>only if email moves"]
+```
+
+### 9.4 Change checklists
+
+**A. The public domain changes** (for example a custom domain, or a new workers.dev name)
+
+1. **Cloudflare:** change `name` in `proxy-ifind/wrangler.jsonc` (workers.dev), or add the custom domain to the Worker (Workers & Pages, the Worker, Settings, Domains and Routes). Check the account's workers.dev subdomain. Run `npx wrangler deploy`.
+2. **LinkedIn:** open <https://www.linkedin.com/developers/apps>, choose the app, **Auth** tab, **OAuth 2.0 settings**, **Authorized redirect URLs**, add `https://<new host>/api/auth/linkedin/callback`. Keep the old one until the move is done. Without this LinkedIn shows "Bummer, something went wrong".
+3. **ifind `.env.local`:** set `TRUSTED_PUBLIC_HOSTS=<new host>` (a comma-separated list can hold the old and new host) and `NEXT_PUBLIC_APP_URL=https://<new host>`. Leave `LINKEDIN_REDIRECT_URI` unset.
+4. **Push and redeploy ifind:** `node scripts/push-repo-secrets.mjs`, then run the workflow.
+5. **internScraper (Render env):** `FIRST_PARTY_DOMAINS=<new host>`, `MAIN_URL` with the new origin.
+6. **vectoriser (HF Space variables):** `MAIN_PROJECT_URL` with the new origin.
+7. Optional: the Google Analytics stream URL; the Brevo sender domain if the email address changes.
+8. Check: open `https://<new host>/__proxy/health`, sign in as a student, and press "Continue with LinkedIn".
+
+Nothing in the ifind source code has the public host written in it; it is read from the variables above. The only code that knows a `*.vercel.app` host is `ORIGINS` in the worker config.
+
+**B. A Vercel origin is added, removed or renamed**
+`proxy-ifind/wrangler.jsonc` (`ORIGINS`), then `npx wrangler deploy`; `.github/workflows/deploy-vercel.yaml` matrix entry; three secrets in `.env.repo`, then `push-repo-secrets.mjs`.
+
+**C. internScraper moves (new Render URL)**
+`INTERNSCRAPER_URL` in ifind `.env.local` (push secrets, redeploy) and in the vectoriser; re-register the Telegram webhook; keep `INTERNSCRAPER_API_KEY` the same.
+
+**D. The vectoriser moves (new HF Space URL)**
+`VECTORISER_URL` in ifind `.env.local` (push secrets, redeploy) and in internScraper (Render env).
+
+**E. The resume extractor goes live**
+Deploy the Spaces (`resume-extractor-v3/.github/workflows/deploy-hf.yaml`), set `BACKENDS`, `HF_TOKENS`, `CLIENT_SECRET` on `proxy-resume-extractor` and deploy it, then set `RESUME_EXTRACTOR_URL` and `RESUME_PROXY_SECRET` in ifind `.env.local` and redeploy.
+
+**F. A secret is rotated**
+Change it in `.env.local`, push secrets, redeploy. For `JWT_SECRET`, `MOD_JWT_SECRET` and `EMP_JWT_SECRET`, all sessions end. For `INTERNSCRAPER_API_KEY`, change it in Render at the same time.
+
+### 9.5 Symptoms and causes
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| `Cross-site request blocked` on login through the worker | Origin host differs from the host Vercel sees | Worker must check and rewrite `Origin` (done in `proxy-ifind/src/index.ts`); redeploy the worker |
+| `Unable to sign in` (500) on every origin | `JWT_SECRET` or `MOD_JWT_SECRET` is a placeholder from git history, production refuses it | New random secrets, push secrets, redeploy |
+| `Unable to sign in` on one origin only | That Vercel project is missing env vars or was not deployed | Check its Vercel logs and the matrix in `deploy-vercel.yaml` |
+| LinkedIn "Bummer, something went wrong" | `redirect_uri` is the `*.vercel.app` host, or the host is not registered in the LinkedIn app | Use `publicOrigin()`, set `TRUSTED_PUBLIC_HOSTS`, add the callback URL in LinkedIn |
+| `429` right after many tests | The auth rate limit (Upstash, shared by all origins) | Wait a minute |
+| Every employer post lands in moderator review | `FIRST_PARTY_DOMAINS` missing or wrong in internScraper | Set it to the public host |
+| Emails link to `localhost:3000` | `NEXT_PUBLIC_APP_URL` in `ENV_LOCAL` is the local value | Set it to the public URL before relying on email (note that the same file is used locally) |
+| Moderator "Re-run pipeline" fails | `INTERNSCRAPER_URL` unset, or internScraper has no `/analyze` yet | Deploy the current internScraper |
+| A change to `.env.local` has no effect in production | Secrets were not pushed or the workflow was not re-run | `push-repo-secrets.mjs`, then run the workflow |
+| Static assets 404 right after a deploy | Each Vercel project has its own chunk hashes | The `ifind_o` cookie keeps a browser on one origin; hard refresh |
+
+### 9.6 Security notes
+
+- `ifind/.env.local`, `ifind/.env.repo`, `internScraper/.env` and the other `.env` files hold real secrets and must never be committed. `internScraper/.env` also contains commented-out old credentials (a database password and an OpenAI key) that should be rotated and deleted.
+- `ORIGIN_SECRET` is sent by the worker but not enforced by ifind, so the `*.vercel.app` URLs bypass the proxy's rate limits and quota guard.
+- The GitHub PAT in `.env.repo` (`GH_TOKEN`) can write repo secrets; give it only "Secrets: write" on `seudoe/ifind`.
