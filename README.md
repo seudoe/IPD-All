@@ -203,10 +203,10 @@ Per-service details (commands, endpoints, environment) are in each folder's READ
 
 | Service | Public address | Key endpoints | Run locally |
 |---|---|---|---|
-| [ifind](ifind/README.md) | `https://ifind.internships.workers.dev` | `/user/*`, `/employer/*`, `/moderator/*`, `/api/*` | `npm run dev` (port 3000) |
+| [ifind](ifind/README.md) | `https://ifind.internships.workers.dev` | `/user/*`, `/employer/*`, `/moderator/*`, `/api/*` | `npm run dev` (port 4000) |
 | [proxy-ifind](proxy-ifind/README.md) | same as above | `GET /__proxy/health` | `npm run dev` |
-| [internScraper](internScraper/README.md) | `https://internscraper.development.catalystappsail.in` | `/health`, `POST /scrape`, `GET /scrape/{id}`, `POST /process`, `POST /analyze`, `POST /telegram/webhook`, `/docs` | `uvicorn app:app --port 9001` |
-| [vectoriser](vectoriser/README.md) | `https://seudoe-vectorisationresume.hf.space` | `/health`, `/encode-resume`, `/vectorize-hnsw`, `/vectorize-platform`, `/recommend-all`, `/search-internships`, `/rebuild-graph`, `/docs` | `uvicorn app:app --port 7860` |
+| [internScraper](internScraper/README.md) | `https://internscraper.development.catalystappsail.in` | `/health`, `POST /scrape`, `GET /scrape/{id}`, `POST /process`, `POST /analyze`, `POST /telegram/webhook`, `/docs` | `python app.py` (port 5000) |
+| [vectoriser](vectoriser/README.md) | `https://seudoe-vectorisationresume.hf.space` | `/health`, `/encode-resume`, `/vectorize-hnsw`, `/vectorize-platform`, `/recommend-all`, `/search-internships`, `/rebuild-graph`, `/docs` | `python app.py` (port 6000) |
 | [resume-extractor-v3](resume-extractor-v3/README.md) | HF Spaces (not deployed yet) | `GET /health`, `POST /extract`, `/docs` | `uv run uvicorn rx3.api:app --port 7860` |
 | [proxy-resume-extractor](proxy-resume-extractor/README.md) | not deployed | `POST /extract`, `GET /__proxy/health` | `npm run dev` |
 | [resume-data](resume-data/README.md) | none | none | scripts only |
