@@ -3,7 +3,7 @@
 	url = https://github.com/seudoe/ifind.git
 [submodule "internScraper"]
 	path = internScraper
-	url = https://github.com/1maharaj/internScraper.git
+	url = https://github.com/seudoe/internScraper.git
 [submodule "vectoriser"]
 	path = vectoriser
 	url = https://github.com/seudoe/iFind-vectoriser.git
