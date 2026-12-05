@@ -1,0 +1,13 @@
+{
+  "name": "ifind-all",
+  "private": true,
+  "description": "Runs the tests of every iFind service. See prod-tests/README.md",
+  "scripts": {
+    "test": "node run-all.mjs",
+    "test:all": "node run-all.mjs",
+    "test:full": "node run-all.mjs --full",
+    "test:local": "node run-all.mjs --local",
+    "test:prod": "node run-all.mjs --prod",
+    "test:prod:write": "node run-all.mjs --prod --write"
+  }
+}
