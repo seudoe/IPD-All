@@ -23,6 +23,15 @@ describe("moderator panel", skipUnless(config.moderatorEmail && config.moderator
     });
   }
 
+  it("pages the scrape runs and counts them all", async () => {
+    const { data, total, totalPages, page, stats } = expect(await mod.get("/api/moderator/scrapes?days=90&limit=2", slow), 200).data;
+    assert.ok(data.length <= 2, "the whole list was returned");
+    assert.equal(typeof total, "number");
+    assert.equal(totalPages, Math.max(Math.ceil(total / 2), 1));
+    assert.equal(page, 1);
+    assert.ok(stats.sel, "chart statistics are missing");
+  });
+
   it("filters and searches the internship queue", async () => {
     expect(await mod.get("/api/moderator/internships?status=pending_review&source=employer&limit=5&search=intern", slow), 200);
     expect(await mod.get("/api/moderator/users?search=%28%5B*&limit=5", slow), 200, "hostile search text");
