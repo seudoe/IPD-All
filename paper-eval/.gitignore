@@ -1,0 +1,9 @@
+__pycache__/
+.pytest_cache/
+data/
+cv_texts/
+study*/
+demo_out/
+emscad_results*/
+*.private.json
+hnsw_*.md
