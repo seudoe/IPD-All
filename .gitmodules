@@ -9,7 +9,7 @@
 	url = https://github.com/seudoe/iFind-vectoriser.git
 [submodule "resume-extractor-v3"]
 	path = resume-extractor-v3
-	url = https://huggingface.co/spaces/seudoe/
+	url = https://github.com/seudoe/resume-extractor-v3.git
 [submodule "resume-data"]
 	path = resume-data
 	url = https://huggingface.co/spaces/seudoe/
