@@ -27,6 +27,16 @@ LIVE = "internships"
 PLATFORM = "internships.this-platform"
 
 
+def as_datetime(value):
+    """Deadlines are real dates in some documents and ISO strings in others; anything unparseable counts as 'no deadline'."""
+    if value is None or isinstance(value, datetime):
+        return value
+    try:
+        return datetime.fromisoformat(str(value).strip().replace("Z", "+00:00"))
+    except ValueError:
+        return None
+
+
 def listing_text(doc: dict) -> str:
     city = ", ".join(str(a.get("city")) for a in (doc.get("address") or []) if isinstance(a, dict) and a.get("city"))
     skills = ", ".join(str(s) for s in (doc.get("skills") or []))
@@ -57,7 +67,7 @@ def main(argv=None) -> None:
     for col, query in ((LIVE, {"$or": [{"isActive": True}, {"isActive": {"$exists": False}}]}),
                        (PLATFORM, {"status": "published", "isActive": {"$ne": False}})):
         for d in db[col].find({**query, "bert_vector": {"$type": "array"}, "tfidf_vector": {"$type": "array"}}, proj):
-            deadline = d.get("deadlineDate")
+            deadline = as_datetime(d.get("deadlineDate"))
             if deadline is not None and getattr(deadline, "tzinfo", None) is None:
                 deadline = deadline.replace(tzinfo=timezone.utc)
             if deadline is not None and deadline <= now:

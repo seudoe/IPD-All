@@ -22,6 +22,9 @@ Tests: `..\vectoriser\.venv\Scripts\python -m pytest tests -q` (18 tests).
 set MONGODB_URI=...
 python -m ranking.export_vectors --user-ids consenting_user_ids.txt --out data --cv-text-dir cv_texts
 
+# OR, with CVs as PDFs instead of Mongo users (redacts, then encodes with the vectoriser's own models; skim the redaction):
+#   python -m ranking.encode_pdfs --pdf-dir <folder of PDFs> --out data     (listings still come from export_vectors with an empty --user-ids file)
+
 # build the blinded sheet (add alpha=0.2 etc. to tune alpha on the tune CVs)
 python -m ranking.make_pool --listings data/listings.npz --cvs data/cvs.npz --out study1 --arms lexical,semantic,hybrid,bm25,rrf --tune-fraction 0.3
 

@@ -7,3 +7,5 @@ demo_out/
 emscad_results*/
 *.private.json
 hnsw_*.md
+fake_job_postings.csv
+emscad_run.log
