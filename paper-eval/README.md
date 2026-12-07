@@ -72,6 +72,16 @@ python -m screening.emscad_eval --csv fake_job_postings.csv --out emscad_results
 - Scoring is per batch (`--batch-size`, default 2,000): peer groups, duplicates and the isolation forest are computed within a batch, so results shift slightly with batch size. Fix it and report it. A full run is about 18k rows; on the rehearsal machine the engine scored roughly 40–60 rows per second after a one-off model load of about a minute.
 - **Reproducibility:** the engine keeps state between runs (reputation and baseline files, and in-process caches); on made-up data a `full` run shifted by up to about 6 points when other configurations had run before it in the same process. The script therefore runs every configuration in its own process and a fresh working folder (`<out>/engine_cwd/<config>`); two clean runs gave identical scores. This is also worth a sentence in the paper: the production engine's scores depend on what it has scored before.
 - Afterwards run `git status` in `internScraper`: a test run once modified `scam_detector/reputation.jsonl`. This script did not.
+- **Missing-link patch (the numbers in the paper).** EMSCAD rows have no apply link, and the engine read the empty link
+  as a domain that does not match the company, so `typosquat_domain` (0.70) fired on every row and the rules layer
+  scored every posting at least 70. `screening/typosquat_fix.patch` makes a missing link neutral (similarity 1.0). It is
+  applied only for this evaluation; the scraper in production is unchanged. To reproduce:
+
+  ```
+  git -C ..\internScraper apply ..\paper-eval\screening	yposquat_fix.patch
+  python -m screening.emscad_eval --csv fake_job_postings.csv --out emscad_results
+  git -C ..\internScraper checkout -- scam_detector/pipeline.py      # undo afterwards
+  ```
 
 ## Not covered here
 

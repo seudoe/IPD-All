@@ -1,0 +1,15 @@
+diff --git a/scam_detector/pipeline.py b/scam_detector/pipeline.py
+index ad9da6c..79f50c5 100644
+--- a/scam_detector/pipeline.py
++++ b/scam_detector/pipeline.py
+@@ -446,7 +446,9 @@ def feature_vector_to_rule_input(
+         is_platform_internal=fv.url.is_platform_internal,
+         is_url_shortener=fv.url.is_url_shortener,
+         is_known_ats=fv.url.is_known_ats,
+-        domain_company_similarity=fv.url.domain_company_similarity,
++        # No apply link means there is no domain to compare, not a mismatch: stay neutral (1.0)
++        # so the typosquat rule cannot fire on a missing field.
++        domain_company_similarity=(fv.url.domain_company_similarity if apply_link.strip() else 1.0),
+         stipend_peer_zscore=fv.stipend.peer_zscore,
+         perk_consistency_ok=fv.stipend.perk_consistency_ok,
+         openings_zscore=fv.structural.openings_zscore,
