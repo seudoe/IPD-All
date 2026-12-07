@@ -78,7 +78,7 @@ python -m screening.emscad_eval --csv fake_job_postings.csv --out emscad_results
   applied only for this evaluation; the scraper in production is unchanged. To reproduce:
 
   ```
-  git -C ..\internScraper apply ..\paper-eval\screening	yposquat_fix.patch
+  git -C ..\internScraper apply ..\paper-eval\screening\typosquat_fix.patch
   python -m screening.emscad_eval --csv fake_job_postings.csv --out emscad_results
   git -C ..\internScraper checkout -- scam_detector/pipeline.py      # undo afterwards
   ```
